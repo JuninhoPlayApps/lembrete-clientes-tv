@@ -1,1 +1,75 @@
+name: Compilar Lembrete Clientes TV
 
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Descompactar o projeto
+        run: |
+          ZIP=$(find . -name 'lembrete-clientes-tv*.zip' | head -n 1)
+          echo "Zip encontrado: $ZIP"
+          test -n "$ZIP"
+          unzip -o "$ZIP"
+          test -d apk-celular
+
+      - name: Instalar o JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar o Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.5"
+          cache-disabled: true
+
+      - name: Compilar o APK
+        run: |
+          cd apk-celular
+          gradle assembleDebug --stacktrace 2>&1 | tee ../build-output.txt
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Publicar o APK gerado (reserva, dentro de zip)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lembrete-clientes-tv
+          path: apk-celular/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publicar o APK direto para baixar (sem zip)
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK="apk-celular/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          if gh release view ultima-versao >/dev/null 2>&1; then
+            echo "Release ultima-versao já existe, atualizando o APK."
+          else
+            gh release create ultima-versao \
+              --title "Lembrete Clientes TV - última versão" \
+              --notes "Baixe o arquivo app-debug.apk e instale no celular."
+          fi
+          gh release upload ultima-versao "$APK" --clobber
+          echo "Download direto: https://github.com/JuninhoPlayApps/lembrete-clientes-tv/releases/download/ultima-versao/app-debug.apk"
+
+      - name: Publicar o registro do erro
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registro-do-erro
+          path: build-output.txt
+          if-no-files-found: error
